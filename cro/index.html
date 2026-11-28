@@ -243,7 +243,7 @@
   let hidden = false;
   let markT = [1, 5];                         // vertical markers, in divisions from the left edge
   let markV = [0, 2];                         // horizontal markers, in divisions above the centre line
-  let sweep = 1;                              // how far the latest sweep has got (0 … 1)
+  let sweep = 0;                              // how far the spot has got across the screen (0 … 1)
   let lastFrame = null;
 
   // ---- The signal, triggered on a rising zero crossing at the left edge ----
@@ -315,14 +315,26 @@
       ctx.restore();
       return;
     }
-    const xEnd = left + (right - left) * sweep;
-    const n = Math.ceil((xEnd - left) * 8);          // 8 points per pixel, so dense traces fill in
+    const n = Math.ceil((right - left) * 8);         // 8 points per pixel, so dense traces fill in
     const pts = [];
     for (let i = 0; i <= n; i++) {
-      const x = left + (xEnd - left) * i / Math.max(1, n);
+      const x = left + (right - left) * i / n;
       const div = (x - left) / sg.d;
       pts.push([x, Y(volts(div * tb) / yg)]);
     }
+    // the spot writes the trace brightly; ahead of it the last sweep is still glowing, dimmer
+    const head = Math.round(n * sweep);
+    strokeTrace(pts.slice(head), 0.45);
+    strokeTrace(pts.slice(0, head + 1), 1);
+    const [x, y] = pts[head];
+    ctx.fillStyle = '#eafff0'; ctx.shadowColor = '#7dff9e'; ctx.shadowBlur = 14;
+    ctx.beginPath(); ctx.arc(x, y, 3.5, 0, 2 * Math.PI); ctx.fill();
+    ctx.restore();
+  }
+  function strokeTrace(pts, alpha) {
+    if (pts.length < 2) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
     // a jump (the edge of a square wave) is crossed almost instantly, so it is drawn faint
     const jump = sg.d * 0.5;
     glowStroke(() => {
@@ -333,11 +345,6 @@
     ctx.beginPath();
     pts.forEach(([x, y], i) => { if (i && Math.abs(y - pts[i - 1][1]) >= jump) { ctx.moveTo(x, pts[i - 1][1]); ctx.lineTo(x, y); } });
     ctx.stroke();
-    if (sweep < 1 && pts.length) {
-      const [x, y] = pts[pts.length - 1];
-      ctx.fillStyle = '#eafff0'; ctx.shadowColor = '#7dff9e'; ctx.shadowBlur = 14;
-      ctx.beginPath(); ctx.arc(x, y, 3.5, 0, 2 * Math.PI); ctx.fill();
-    }
     ctx.restore();
   }
 
@@ -464,23 +471,23 @@
     set(index, true);
     return { set: v => set(values.indexOf(v)) };
   }
-  makeKnob($('tb-knob'), TB, TB.indexOf(tb), v => { tb = v; restartSweep(); update(); });
+  makeKnob($('tb-knob'), TB, TB.indexOf(tb), v => { tb = v; update(); });
   makeKnob($('yg-knob'), YG, YG.indexOf(yg), v => { yg = v; update(); });
 
   document.querySelectorAll('[data-tbon]').forEach(b => b.addEventListener('click', () => {
     tbOn = b.dataset.tbon === '1';
     document.querySelectorAll('[data-tbon]').forEach(o => o.setAttribute('aria-pressed', String(o === b)));
-    restartSweep(); update();
+    update();
   }));
 
   // ---- Signal generator ----
   const fSlider = $('f'), vSlider = $('v');
-  fSlider.addEventListener('input', () => { f = Number(fSlider.value); restartSweep(); update(); });
-  vSlider.addEventListener('input', () => { V0 = Number(vSlider.value); restartSweep(); update(); });
+  fSlider.addEventListener('input', () => { f = Number(fSlider.value); update(); });
+  vSlider.addEventListener('input', () => { V0 = Number(vSlider.value); update(); });
   document.querySelectorAll('[data-shape]').forEach(b => b.addEventListener('click', () => {
     shape = b.dataset.shape;
     document.querySelectorAll('[data-shape]').forEach(o => o.setAttribute('aria-pressed', String(o === b)));
-    restartSweep(); update();
+    update();
   }));
   $('hide-btn').addEventListener('click', () => {
     hidden = !hidden;
@@ -503,7 +510,7 @@
     f = options[Math.floor(Math.random() * options.length)];
     V0 = vOptions[Math.floor(Math.random() * vOptions.length)];
     fSlider.value = f; vSlider.value = V0;
-    restartSweep(); update();
+    update();
   });
 
   // ---- Working ----
@@ -539,12 +546,14 @@
     draw();
   }
 
-  // ---- The sweep: after a change the spot draws the trace from left to right, then it stays ----
-  const SWEEP_S = 0.45;
-  function restartSweep() { sweep = 0; }
+  // ---- The sweep: the spot crosses the screen again and again, each time from the trigger point ----
+  // Much slower than a real CRO so that it can be seen, and it does not slow down in proportion to
+  // the time-base: 0.35 s per sweep at 0.5 ms/div up to about 1.1 s at 20 ms/div.
+  const sweepSeconds = () => 0.35 * (tb / 0.5) ** 0.3;
   function frame(now) {
-    if (lastFrame !== null && sweep < 1) {
-      sweep = Math.min(1, sweep + (now - lastFrame) / 1000 / SWEEP_S);
+    if (lastFrame !== null && tbOn) {
+      sweep += Math.min(0.1, (now - lastFrame) / 1000) / sweepSeconds();
+      if (sweep >= 1) sweep = 0;
       draw();
     }
     lastFrame = now;

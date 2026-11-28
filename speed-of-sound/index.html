@@ -473,52 +473,30 @@
     sx.stroke();
   }
 
-  // Usually the picture is static: the triggered traces for the sound as it is now.
-  // After the speaker is switched on or off the CRO runs live on the same slowed clock as the bench:
-  // after each trigger (Y1 rising through zero) the spot crosses the screen in 10 × time-base × SLOW
-  // seconds, writing both traces as it goes, with the last sweep left dimmer until it is written over.
-  // Once a sweep ends after the sound at the microphone has settled, the picture is static again.
+  // The spot sweeps across the screen all the time, starting each sweep where Y1 rises through zero.
+  // A sweep takes far longer than 10 × time-base, so that it can be followed, and its length grows
+  // more slowly than the time-base: 1.2 s per sweep at 0.05 ms/div up to 3 s at 1 ms/div.
+  // Each column is written with the sound at the microphone as it is on the bench at that moment,
+  // so a change (the speaker switched, the microphone moved) shows from the spot onwards;
+  // ahead of the spot the last sweep stays, dimmer, until it is written over.
   const NS = 500;                              // samples across the screen
   const y1s = new Float32Array(NS + 1), y2s = new Float32Array(NS + 1);
-  let live = false, lastToggle = 0;
-  let sweeping = false, sweepStart = 0, sweepCol = NS;
-  // when the change last made at the speaker has reached the microphone and built up or died away
-  const settledAt = () => lastToggle + (micCm - SPEAKER_CM) / V_BENCH + RISE_CYCLES * SLOW / f;
-  function fillStatic() {
+  let sweep = 0, sweepCol = -1;
+  const sweepSeconds = () => 1.5 * (tb / 0.1) ** 0.3;
+  function fill(i0, i1) {
     const lag = lagCycles(), L = loudnessAt(micCm - SPEAKER_CM);
-    for (let i = 0; i <= NS; i++) {
+    for (let i = Math.max(0, i0); i <= Math.min(NS, i1); i++) {
       const cyc = i / NS * DIV_X * tb * f / 1000;
       y1s[i] = Math.sin(2 * Math.PI * cyc);
       y2s[i] = L * Math.sin(2 * Math.PI * (cyc - lag));
     }
   }
-  const sweepBench = () => DIV_X * tb / 1000 * SLOW;          // bench seconds for one sweep
-  function fill(i0, i1) {
-    const W = sweepBench(), lag = lagCycles(), dMic = micCm - SPEAKER_CM;
-    for (let i = Math.max(0, i0); i <= Math.min(NS, i1); i++) {
-      const tau = i / NS * W;                                  // bench seconds since the trigger
-      const cyc = f * tau / SLOW;
-      y1s[i] = Math.sin(2 * Math.PI * cyc);
-      y2s[i] = envelope(sweepStart + tau - dMic / V_BENCH) * Math.sin(2 * Math.PI * (cyc - lag));
-    }
-  }
-  function advanceSweep() {
-    if (!sweeping) return;
-    const W = sweepBench(), tau = benchT - sweepStart;
-    const col = Math.min(NS, Math.floor(tau / W * NS));
+  function advanceSweep(dt) {
+    sweep += dt / sweepSeconds();
+    if (sweep >= 1) { fill(sweepCol + 1, NS); sweep = 0; sweepCol = -1; }
+    const col = Math.min(NS, Math.floor(sweep * NS));
     if (col > sweepCol) { fill(sweepCol + 1, col); sweepCol = col; }
-    if (tau >= W) {
-      sweeping = false;
-      if (benchT >= settledAt()) live = false;
-    }
   }
-  function trigger() {                                         // Y1 has just risen through zero
-    sweepStart = benchT - phaseT * SLOW / f;
-    sweeping = true; sweepCol = -1;
-    advanceSweep();
-  }
-  // a change of setting waits for the next trigger; the old picture stays until it is written over
-  const retrigger = () => { if (sweeping) { sweeping = false; sweepCol = NS; } };
 
   function tracePart(samples, centre, i0, i1, rgb, core, dim) {
     if (i1 < i0) return;
@@ -542,10 +520,10 @@
     sx.restore();
   }
   function trace(samples, centre, rgb, core) {
-    const head = sweeping ? sweepCol : NS;
+    const head = sweepCol;
     tracePart(samples, centre, 0, head, rgb, core, false);
     tracePart(samples, centre, head + 1, NS, rgb, core, true);
-    if (sweeping && head >= 0) {
+    if (head >= 0) {
       sx.save();
       sx.fillStyle = '#f8fffa'; sx.shadowColor = `rgb(${rgb})`; sx.shadowBlur = 14;
       sx.beginPath(); sx.arc(X(0) + DIV_X * sg.d * head / NS, Y(centre + AMP * samples[head]), 3.5, 0, 2 * Math.PI); sx.fill();
@@ -609,11 +587,11 @@
     });
     set(index, true);
   }
-  makeKnob($('tb-knob'), TB, TB.indexOf(tb), v => { tb = v; retrigger(); update(); });
+  makeKnob($('tb-knob'), TB, TB.indexOf(tb), v => { tb = v; update(); });
 
   // ---- Controls ----
   const fSlider = $('f');
-  fSlider.addEventListener('input', () => { f = Math.round(Number(fSlider.value) * 1000); marks = []; retrigger(); update(); });
+  fSlider.addEventListener('input', () => { f = Math.round(Number(fSlider.value) * 1000); marks = []; update(); });
   function mark() {
     if (marks.some(m => Math.abs(m - micCm) < 0.05) || marks.length >= 8) return;
     marks.push(micCm); marks.sort((a, b) => a - b); update();
@@ -631,7 +609,6 @@
     // forget sound that has already left the bench
     spells = spells.filter(sp => sp.off === null || benchT - sp.off < 120 / V_BENCH);
     $('speaker-btn').setAttribute('aria-pressed', String(speakerOn()));
-    live = true; lastToggle = benchT;
     if (!playing) setPlaying(true);
     update();
   });
@@ -664,25 +641,22 @@
     $('f-value').textContent = `${(f / 1000).toFixed(1)} kHz`;
     $('tb-reading').textContent = `${tb} ms/div`;
     $('clear-btn').disabled = marks.length === 0;
-    if (!live) fillStatic();
+    // while paused the screen shows the settings as they are now
+    if (!playing) fill(0, NS);
     updateWorking();
     drawBench();
     drawScreen();
   }
 
-  // ---- Animation: only the bench moves; the CRO is triggered, so its picture stays still ----
+  // ---- Animation: the bench on its slowed clock, and the CRO's spot sweeping ----
   let lastFrame = null;
   function frame(now) {
     if (lastFrame !== null && playing) {
       const dt = Math.min(0.1, (now - lastFrame) / 1000);
       phaseT += f / SLOW * dt;
       benchT += dt;
-      const risen = phaseT >= 1;
       phaseT %= 1;
-      if (live) {
-        advanceSweep();
-        if (risen && !sweeping && live) trigger();
-      } else fillStatic();
+      advanceSweep(dt);
       drawBench();
       drawScreen();
     }
@@ -721,6 +695,7 @@
   });
   window.addEventListener('resize', resizeAll);
   resizeBench(); resizeScreen();
+  fill(0, NS);
   update();
   requestAnimationFrame(frame);
 })();
