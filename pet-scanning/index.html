@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>5.10 PET scanning</title>
+<style>
+  :root {
+    --bg: #f7f7f5;
+    --panel: #ffffff;
+    --ink: #1f2328;
+    --muted: #6b7280;
+    --positron: #dc2626;
+    --electron: #2563eb;
+    --gamma: #a21caf;
+    --line: #d97706;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  main { max-width: 1100px; margin: 0 auto; padding: 20px; }
+  .card {
+    background: var(--panel);
+    border-radius: 10px;
+    box-shadow: 0 1px 3px rgba(0,0,0,.08);
+    padding: 14px 18px;
+    margin-bottom: 14px;
+  }
+  .frac {
+    display: inline-flex; flex-direction: column;
+    vertical-align: middle; text-align: center;
+    font-size: .85em; line-height: 1.15; margin: 0 2px;
+  }
+  .frac > span { padding: 0 3px; }
+  .frac > span:first-child { border-bottom: 1.5px solid currentColor; }
+  /* a nuclide: nucleon number above proton number, both before the symbol */
+  .nuc {
+    display: inline-flex; flex-direction: column; vertical-align: middle;
+    font-size: .55em; line-height: 1.05; text-align: right; margin-right: 1px;
+  }
+  .intro h1 { font-size: 1.25rem; margin: 0 0 8px; }
+  .intro .formulas {
+    display: flex; gap: 0 3em; justify-content: center; flex-wrap: wrap;
+    font-family: "Cambria Math", "Times New Roman", serif;
+    font-size: 1.4rem; line-height: 2.4; margin: 0 0 6px;
+  }
+  .intro dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; }
+  .intro dt { font-family: "Cambria Math", "Times New Roman", serif; font-size: 1.1rem; text-align: center; }
+  .intro dd { margin: 0; }
+  canvas { display: block; width: 100%; }
+  .stage { display: flex; gap: 14px; }
+  #scene { flex: 1.45 1 0; min-width: 0; height: 440px; }
+  #image { flex: 1 1 0; min-width: 0; height: 440px; border-radius: 8px; }
+  @media (max-width: 720px) {
+    .stage { flex-direction: column; }
+    #scene { flex: none; height: 470px; }
+    #image { flex: none; height: 320px; }
+  }
+  .row { display: flex; gap: 12px 18px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  .row .right { margin-left: auto; display: flex; gap: 10px; }
+  button {
+    font: inherit;
+    height: 2.4em; min-width: 2.4em; padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid #d1d5db;
+    background: #fff;
+    cursor: pointer;
+  }
+  button:hover { background: #f3f4f6; }
+  .switch { display: inline-flex; border: 1px solid #d1d5db; border-radius: 6px; overflow: hidden; }
+  .switch button { border: 0; border-radius: 0; }
+  .switch button + button { border-left: 1px solid #d1d5db; }
+  .switch button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+  .derivation {
+    display: grid;
+    grid-template-columns: auto auto 1fr;
+    column-gap: .4em;
+    align-items: center;
+    font-family: "Cambria Math", "Times New Roman", serif;
+    font-size: 1.3rem;
+    line-height: 2.4;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    overflow-x: auto;
+  }
+  .derivation .head {
+    grid-column: 1 / -1;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-size: 1rem; font-weight: 600; line-height: 1.6; margin-top: .3em;
+  }
+  .screen-tools { display: flex; justify-content: flex-end; margin-top: 8px; }
+  #screen-toggle { display: inline-grid; place-items: center; }
+  #screen-toggle svg { width: 18px; height: 18px; }
+  #screen-toggle .exit, #screen-toggle[aria-pressed="true"] .enter { display: none; }
+  #screen-toggle[aria-pressed="true"] .exit { display: block; }
+  .sim-panel { min-width: 0; }
+  #simulation.expanded {
+    width: 100%; height: 100%; margin: 0; border-radius: 0;
+    display: grid; justify-content: center;
+    grid-template-columns: minmax(0, 1600px);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .expanded .sim-content { display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+  .expanded .sim-panel { flex: none; }
+  .expanded .sim-content::before { content: ""; flex: 1 0 0; max-height: 120px; }
+  .expanded .sim-content::after { content: ""; flex: 5 0 0; order: 1; }
+  body.page-fullscreen { overflow: hidden; }
+  body.page-fullscreen main > :not(#simulation) { display: none; }
+  body.page-fullscreen #simulation { position: fixed; inset: 0; z-index: 10; }
+  #simulation.expanded #scene, #simulation.expanded #image { height: clamp(320px, 70vh, 900px); }
+  @media (max-width: 720px) {
+    #simulation.expanded #scene { height: max(400px, 55vh); }
+    #simulation.expanded #image { height: max(260px, 35vh); }
+  }
+</style>
+</head>
+<body>
+<main>
+  <section class="card intro">
+    <h1>5.10 PET scanning</h1>
+    <div class="formulas">
+      <span><span class="nuc"><span>18</span><span>9</span></span>F → <span class="nuc"><span>18</span><span>8</span></span>O + <span class="nuc"><span>0</span><span>+1</span></span>e + ν</span>
+      <span>e<sup>+</sup> + e<sup>−</sup> → γ + γ</span>
+      <span>E = m<sub>e</sub>c<sup>2</sup></span>
+      <span>x = <span class="frac"><span>cΔt</span><span>2</span></span></span>
+    </div>
+    <dl>
+      <dt>tracer</dt><dd>a substance containing radioactive nuclei, taken up by the tissue being studied: here glucose made with fluorine-18 (FDG), taken up most by the most active cells</dd>
+      <dt>e<sup>+</sup></dt><dd>positron, emitted when a fluorine-18 nucleus decays by β<sup>+</sup> decay</dd>
+      <dt>γ</dt><dd>gamma photon; the positron and an electron annihilate into two, which leave in opposite directions</dd>
+      <dt>m<sub>e</sub></dt><dd>mass of an electron (and of a positron), 9.11 × 10<sup>−31</sup> kg</dd>
+      <dt>c</dt><dd>speed of light, 3.00 × 10<sup>8</sup> m s<sup>−1</sup></dd>
+      <dt>h</dt><dd>Planck constant, 6.63 × 10<sup>−34</sup> J s</dd>
+      <dt>Δt</dt><dd>difference in the arrival times of the two photons at detectors A and B, Δt = t<sub>B</sub> − t<sub>A</sub></dd>
+      <dt>x</dt><dd>distance of the annihilation from the midpoint of the line joining A and B, towards A</dd>
+    </dl>
+  </section>
+
+  <section class="card" id="simulation" aria-label="5.10 PET scanning simulation">
+    <div class="sim-content">
+      <div class="sim-panel">
+        <div class="stage">
+          <canvas id="scene" aria-label="Head inside a ring of gamma detectors"></canvas>
+          <canvas id="image" aria-label="Image of the tracer concentration built from the detected photons"></canvas>
+        </div>
+        <div class="row">
+          <div class="switch" role="group" aria-label="Speed">
+            <button data-mode="one" aria-pressed="true">One event at a time</button>
+            <button data-mode="fast" aria-pressed="false">Fast</button>
+          </div>
+          <div class="right">
+            <button id="clear-btn">Clear image</button>
+            <button id="pause-btn" title="Play / pause (Space)">⏸</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="screen-tools">
+      <button id="screen-toggle" aria-label="Full screen" aria-pressed="false" title="Enter full screen">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path class="enter" d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>
+          <path class="exit" d="M4 9h5V4m6 0v5h5M9 20v-5H4m11 5v-5h5"/>
+        </svg>
+      </button>
+    </div>
+  </section>
+
+  <div class="card derivation" id="derivation"></div>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const css = getComputedStyle(document.documentElement);
+  const color = name => css.getPropertyValue(name).trim();
+  const C = {
+    ink: color('--ink'), muted: color('--muted'), positron: color('--positron'), electron: color('--electron'),
+    gamma: color('--gamma'), line: color('--line'),
+  };
+
+  // ---- Constants (data sheet) ----
+  const ME = 9.11e-31, CL = 3.00e8, H = 6.63e-34, QE = 1.60e-19;
+  const E_GAMMA = ME * CL * CL;                       // J per photon
+
+  // ---- Geometry, in cm: centre of the ring at the origin, y towards the front of the head ----
+  const R_IN = 13.5, R_OUT = 15.3, N_DET = 96;        // a ring of 96 detectors, 27 cm across inside
+  const DET_ANGLE = 2 * Math.PI / N_DET;
+  const SCALP = [7.6, 9.6], SKULL = [7.1, 9.1], BRAIN = [6.4, 8.4];
+  const inEllipse = (x, y, [a, b]) => (x / a) ** 2 + (y / b) ** 2 < 1;
+  // the edge of the brain, folded a little
+  function brainRho(x, y) {
+    const u = x / BRAIN[0], v = y / BRAIN[1], th = Math.atan2(v, u);
+    return Math.hypot(u, v) / (1 + 0.018 * Math.sin(19 * th) + 0.012 * Math.sin(31 * th + 1.3));
+  }
+  const inRotEllipse = (x, y, cx, cy, a, b, rot) => {
+    const dx = x - cx, dy = y - cy, c = Math.cos(rot), s = Math.sin(rot);
+    return ((dx * c + dy * s) / a) ** 2 + ((-dx * s + dy * c) / b) ** 2 < 1;
+  };
+  const TUMOUR = { x: 3.0, y: 3.2, r: 1.1 };
+  // which tissue a point is in
+  function tissue(x, y) {
+    if (!inEllipse(x, y, SCALP)) return 'out';
+    if (!inEllipse(x, y, SKULL)) return 'scalp';
+    const rho = brainRho(x, y);
+    if (rho >= 1) return 'skull';
+    // the cleft between the two halves of the brain, at the front and back
+    if (Math.abs(x) < 0.12 && (y > 5.6 || y < -6.6)) return 'cleft';
+    if (inRotEllipse(x, y, 0.85, 0.9, 0.5, 2.3, -0.2) || inRotEllipse(x, y, -0.85, 0.9, 0.5, 2.3, 0.2)) return 'ventricle';
+    if (Math.hypot(x - TUMOUR.x, y - TUMOUR.y) < TUMOUR.r) return 'tumour';
+    if (rho > 0.86) return 'grey';
+    if (inRotEllipse(x, y, 1.35, -1.5, 0.85, 1.1, 0) || inRotEllipse(x, y, -1.35, -1.5, 0.85, 1.1, 0)) return 'grey';
+    return 'white';
+  }
+  // how much tracer each tissue takes up (relative): active grey matter takes a lot, the tumour most
+  const UPTAKE = { grey: 4, white: 1.2, tumour: 12, ventricle: 0, cleft: 0, skull: 0, scalp: 0.1, out: 0 };
+  const UPTAKE_MAX = 12;
+  function sampleDecay() {
+    for (;;) {
+      const x = (Math.random() * 2 - 1) * SCALP[0], y = (Math.random() * 2 - 1) * SCALP[1];
+      if (Math.random() * UPTAKE_MAX < UPTAKE[tissue(x, y)]) return { x, y };
+    }
+  }
+
+  // ---- One event: decay, positron, annihilation, two photons, two detectors ----
+  const SIGMA_T = 35e-12;                // timing uncertainty of each detector (s)
+  const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
+  function exitDistance(A, u) {          // from A along u to the inside of the ring
+    const b = A.x * u.x + A.y * u.y, c = A.x * A.x + A.y * A.y - R_IN * R_IN;
+    return -b + Math.sqrt(b * b - c);
+  }
+  const detOf = (x, y) => ((Math.floor(Math.atan2(y, x) / DET_ANGLE) % N_DET) + N_DET) % N_DET;
+  const detFace = i => { const a = (i + 0.5) * DET_ANGLE; return { x: R_IN * Math.cos(a), y: R_IN * Math.sin(a) }; };
+  function makeEvent(range) {
+    const P = sampleDecay();
+    const psi = Math.random() * 2 * Math.PI;
+    const A = { x: P.x + range * Math.cos(psi), y: P.y + range * Math.sin(psi) };
+    const phi = Math.random() * Math.PI, u = { x: Math.cos(phi), y: Math.sin(phi) };
+    const d = [exitDistance(A, u), exitDistance(A, { x: -u.x, y: -u.y })];
+    const hit = [{ x: A.x + d[0] * u.x, y: A.y + d[0] * u.y }, { x: A.x - d[1] * u.x, y: A.y - d[1] * u.y }];
+    // A is the detector reached first
+    const first = d[0] <= d[1] ? 0 : 1, second = 1 - first;
+    const det = [detOf(hit[first].x, hit[first].y), detOf(hit[second].x, hit[second].y)];
+    const face = det.map(detFace);
+    const tTrue = [d[first] / 100 / CL, d[second] / 100 / CL];
+    const tMeas = tTrue.map(t => t + SIGMA_T * gauss());
+    const dtMeas = tMeas[1] - tMeas[0];
+    // the annihilation is placed cΔt/2 from the midpoint of the line A–B, towards A
+    const M = { x: (face[0].x + face[1].x) / 2, y: (face[0].y + face[1].y) / 2 };
+    const L = Math.hypot(face[0].x - face[1].x, face[0].y - face[1].y);
+    const w = { x: (face[0].x - face[1].x) / L, y: (face[0].y - face[1].y) / L };
+    const xCm = CL * dtMeas / 2 * 100;
+    const E = { x: M.x + w.x * xCm, y: M.y + w.y * xCm };
+    const dirs = [first === 0 ? u : { x: -u.x, y: -u.y }, first === 0 ? { x: -u.x, y: -u.y } : u];
+    return { P, A, u, dirs, dist: [d[first], d[second]], det, face, tTrue, tMeas, dtMeas, M, E, xCm };
+  }
+
+  // ---- The image: counts on a grid over the middle of the ring ----
+  const FOV = 22, NG = 96;
+  let counts = new Float32Array(NG * NG), nEvents = 0, imgDirty = true;
+  function addToImage(E) {
+    const gx = (E.x + FOV / 2) / FOV * NG - 0.5, gy = (FOV / 2 - E.y) / FOV * NG - 0.5;
+    const i = Math.floor(gx), j = Math.floor(gy), fx = gx - i, fy = gy - j;
+    const put = (ii, jj, w) => { if (ii >= 0 && jj >= 0 && ii < NG && jj < NG) counts[jj * NG + ii] += w; };
+    put(i, j, (1 - fx) * (1 - fy)); put(i + 1, j, fx * (1 - fy)); put(i, j + 1, (1 - fx) * fy); put(i + 1, j + 1, fx * fy);
+    nEvents++; imgDirty = true;
+  }
+  const KERNEL = (() => { const k = []; let s = 0; for (let i = -3; i <= 3; i++) { const v = Math.exp(-i * i / (2 * 1.1 * 1.1)); k.push(v); s += v; } return k.map(v => v / s); })();
+  const smooth = new Float32Array(NG * NG), tmp = new Float32Array(NG * NG);
+  const imgCanvas = document.createElement('canvas'); imgCanvas.width = imgCanvas.height = NG;
+  const imgCtx = imgCanvas.getContext('2d');
+  function hot(v) {                       // black → red → yellow → white
+    const r = Math.min(1, v * 2.2), g = Math.min(1, Math.max(0, v * 2.2 - 0.8)), b = Math.min(1, Math.max(0, v * 3 - 2));
+    return [r * 255, g * 255, b * 255];
+  }
+  function rebuildImage() {
+    for (let j = 0; j < NG; j++) for (let i = 0; i < NG; i++) {
+      let s = 0;
+      for (let k = -3; k <= 3; k++) { const ii = i + k; if (ii >= 0 && ii < NG) s += counts[j * NG + ii] * KERNEL[k + 3]; }
+      tmp[j * NG + i] = s;
+    }
+    let top = 0;
+    for (let j = 0; j < NG; j++) for (let i = 0; i < NG; i++) {
+      let s = 0;
+      for (let k = -3; k <= 3; k++) { const jj = j + k; if (jj >= 0 && jj < NG) s += tmp[jj * NG + i] * KERNEL[k + 3]; }
+      smooth[j * NG + i] = s; if (s > top) top = s;
+    }
+    const img = imgCtx.createImageData(NG, NG), d = img.data;
+    for (let n = 0; n < NG * NG; n++) {
+      const [r, g, b] = hot(top > 0 ? smooth[n] / top : 0);
+      d[4 * n] = r; d[4 * n + 1] = g; d[4 * n + 2] = b; d[4 * n + 3] = 255;
+    }
+    imgCtx.putImageData(img, 0, 0);
+    imgDirty = false;
+  }
+
+  // ---- Canvases ----
+  const scene = $('scene'), sc = scene.getContext('2d');
+  const image = $('image'), ic = image.getContext('2d');
+  const g = { W: 0, H: 0, s: 1, cx: 0, cy: 0, inset: null };
+  const ig = { W: 0, H: 0 };
+  const head = document.createElement('canvas'), hc = head.getContext('2d');
+  function sizeCanvas(cv, c) {
+    const dpr = window.devicePixelRatio || 1;
+    const r = cv.getBoundingClientRect();
+    cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return r;
+  }
+  const SX = x => g.cx + x * g.s, SY = y => g.cy - y * g.s;
+  const TISSUE_COL = {
+    scalp: [239, 211, 192], skull: [244, 239, 225], cleft: [214, 230, 243], ventricle: [214, 230, 243],
+    grey: [217, 184, 189], white: [241, 228, 228], tumour: [241, 228, 228],
+  };
+  function resize() {
+    const r = sizeCanvas(scene, sc);
+    g.W = r.width; g.H = r.height;
+    // on a narrow screen the annihilation close-up goes above the ring instead of in its corner
+    const narrow = g.W < 560, top = narrow ? 112 : 0;
+    g.s = Math.min(g.W, g.H - top) / 2 / (R_OUT + 0.8);
+    g.cx = g.W / 2; g.cy = top + (g.H - top) / 2;
+    g.inset = { x: 8, y: 8, w: narrow ? Math.min(150, g.W / 2 - 12) : 116, h: narrow ? 96 : 100 };
+    const ir = sizeCanvas(image, ic);
+    ig.W = ir.width; ig.H = ir.height;
+    // the head, drawn once per size, pixel by pixel from the same map of tissues the tracer uses
+    const dpr = window.devicePixelRatio || 1;
+    const x0 = Math.floor(SX(-SCALP[0]) - 2), y0 = Math.floor(SY(SCALP[1]) - 2);
+    const w = Math.ceil(2 * SCALP[0] * g.s + 4), h = Math.ceil(2 * SCALP[1] * g.s + 4);
+    head.width = Math.round(w * dpr); head.height = Math.round(h * dpr);
+    const img = hc.createImageData(head.width, head.height), d = img.data;
+    for (let j = 0; j < head.height; j++) for (let i = 0; i < head.width; i++) {
+      const px = x0 + (i + 0.5) / dpr, py = y0 + (j + 0.5) / dpr;
+      const col = TISSUE_COL[tissue((px - g.cx) / g.s, (g.cy - py) / g.s)];
+      if (!col) continue;
+      const n = 4 * (j * head.width + i);
+      d[n] = col[0]; d[n + 1] = col[1]; d[n + 2] = col[2]; d[n + 3] = 255;
+    }
+    hc.putImageData(img, 0, 0);
+    head.x0 = x0; head.y0 = y0; head.w = w; head.h = h;
+  }
+
+  // ---- State ----
+  const SLOW = 1e9;                       // one event is shown 10⁹ times slower than real
+  // an event: the positron travels from the nucleus and stops (T_TRAVEL), then an electron comes up to it (T_MEET);
+  // they annihilate at T_DECAY after the decay, and the line stays T_HOLD after the second photon arrives
+  const T_TRAVEL = 0.8, T_MEET = 0.7, T_DECAY = T_TRAVEL + T_MEET, T_HOLD = 1.8, T_GAP = 0.35;
+  const FAST_RATE = 700;                  // events a second in fast mode
+  let mode = 'one', playing = true, clock = 0;
+  let ev = null, evStart = 0, evDone = false;
+  let lines = [];                         // recent lines of response { a, b, born }
+  const flash = new Float64Array(N_DET).fill(-1e9);
+  let latest = null;                      // the last event placed in the image, for the working
+  let workTimer = 0;                      // fast mode: the working is brought up to date once a second
+  const flightTime = d => d / 100 / CL * SLOW;      // s on screen for a photon to travel d cm
+
+  function wiggle(P, A) {
+    const pts = [], n = 7, dx = A.x - P.x, dy = A.y - P.y, L = Math.hypot(dx, dy) || 1;
+    for (let k = 0; k <= n; k++) {
+      const f = k / n, j = (k === 0 || k === n) ? 0 : (Math.random() - 0.5) * 0.5 * L;
+      pts.push({ x: P.x + dx * f - dy / L * j, y: P.y + dy * f + dx / L * j });
+    }
+    return pts;
+  }
+  function startEvent() {
+    // the positron's path is drawn far longer than its real fraction of a millimetre so it can be seen
+    ev = makeEvent(0.25 + Math.random() * 0.2);
+    ev.path = wiggle(ev.P, ev.A);
+    const a = Math.random() * 2 * Math.PI;
+    ev.e0 = { x: ev.A.x + 0.45 * Math.cos(a), y: ev.A.y + 0.45 * Math.sin(a) };
+    evStart = clock; evDone = false;
+  }
+  function finishEvent() {
+    addToImage(ev.E);
+    latest = ev; updateWorking();
+    evDone = true;
+  }
+
+  function step(dt) {
+    clock += dt;
+    if (mode === 'fast') {
+      const n = Math.floor(FAST_RATE * dt + Math.random());
+      for (let k = 0; k < n; k++) {
+        const e = makeEvent(-Math.log(1 - Math.random()) * 0.06);
+        addToImage(e.E);
+        flash[e.det[0]] = flash[e.det[1]] = clock;
+        if (k < 3) lines.push({ a: e.face[0], b: e.face[1], born: clock });
+        latest = e;
+      }
+      lines = lines.filter(l => clock - l.born < 0.5);
+      workTimer += dt;
+      if (workTimer > 1) { workTimer = 0; updateWorking(); }
+      return;
+    }
+    if (!ev) { if (clock >= evStart) startEvent(); return; }
+    const tau = clock - evStart, f = ev.dist.map(flightTime);
+    if (!evDone && tau >= T_DECAY + f[0] && flash[ev.det[0]] < evStart) flash[ev.det[0]] = clock;
+    if (!evDone && tau >= T_DECAY + f[1]) { flash[ev.det[1]] = clock; finishEvent(); }
+    if (evDone && tau >= T_DECAY + f[1] + T_HOLD) {
+      lines.push({ a: ev.face[0], b: ev.face[1], born: clock });
+      if (lines.length > 30) lines.shift();
+      ev = null;
+      evStart = clock + T_GAP;
+    }
+  }
+
+  // ---- Drawing the scene ----
+  function text(c, s, x, y, col, align = 'left', base = 'middle', font = '12px system-ui, sans-serif') {
+    c.font = font; c.fillStyle = col; c.textAlign = align; c.textBaseline = base; c.fillText(s, x, y);
+  }
+  function drawRing() {
+    for (let i = 0; i < N_DET; i++) {
+      const a0 = i * DET_ANGLE + 0.012, a1 = (i + 1) * DET_ANGLE - 0.012;
+      const age = clock - flash[i], lit = Math.max(0, 1 - age / (mode === 'fast' ? 0.15 : 0.9));
+      sc.beginPath();
+      sc.arc(g.cx, g.cy, R_OUT * g.s, -a0, -a1, true);
+      sc.arc(g.cx, g.cy, R_IN * g.s, -a1, -a0, false);
+      sc.closePath();
+      sc.fillStyle = lit > 0 ? `rgb(${71 + (250 - 71) * lit}, ${85 + (204 - 85) * lit}, ${105 + (21 - 105) * lit})` : '#475569';
+      sc.fill();
+    }
+  }
+  function drawLines() {
+    const life = mode === 'fast' ? 0.5 : 40;
+    sc.lineWidth = 1;
+    for (const l of lines) {
+      const a = 0.28 * Math.max(0, 1 - (clock - l.born) / life);
+      sc.strokeStyle = `rgba(217, 119, 6, ${a})`;
+      sc.beginPath(); sc.moveTo(SX(l.a.x), SY(l.a.y)); sc.lineTo(SX(l.b.x), SY(l.b.y)); sc.stroke();
+    }
+  }
+  function dot(x, y, r, col, glow) {
+    sc.save();
+    if (glow) { sc.shadowColor = col; sc.shadowBlur = glow; }
+    sc.fillStyle = col; sc.beginPath(); sc.arc(x, y, r, 0, 2 * Math.PI); sc.fill();
+    sc.restore();
+  }
+  function photon(x, y, dir) {
+    // a short wavy packet pointing along its direction of travel
+    const L = 16, px = -dir.y, py = dir.x;
+    sc.strokeStyle = C.gamma; sc.lineWidth = 2; sc.beginPath();
+    for (let k = 0; k <= 24; k++) {
+      const f = k / 24, along = -L * f, side = 3.2 * Math.sin(f * 4 * Math.PI) * (1 - f * 0.4);
+      const X = x + dir.x * along + px * side, Y = y - dir.y * along - py * side;
+      k ? sc.lineTo(X, Y) : sc.moveTo(X, Y);
+    }
+    sc.stroke();
+    dot(x, y, 2.5, C.gamma);
+  }
+  function drawEvent() {
+    if (!ev) return;
+    const tau = clock - evStart, f = ev.dist.map(flightTime);
+    // β⁺ decay: the nucleus flashes and the positron wanders off
+    if (tau >= 0 && tau < T_DECAY) {
+      const k = 1 - (1 - Math.min(1, tau / T_TRAVEL)) ** 2;     // slowing down to rest
+      const nucA = Math.max(0, 1 - tau / 0.5);
+      if (nucA > 0) { sc.strokeStyle = `rgba(220, 38, 38, ${nucA})`; sc.lineWidth = 1.5; sc.beginPath(); sc.arc(SX(ev.P.x), SY(ev.P.y), 4 + 10 * (1 - nucA), 0, 2 * Math.PI); sc.stroke(); }
+      dot(SX(ev.P.x), SY(ev.P.y), 3, '#7f1d1d');
+      const n = ev.path.length - 1, pos = k * n, i = Math.min(n - 1, Math.floor(pos)), fr = pos - i;
+      sc.strokeStyle = 'rgba(220, 38, 38, .5)'; sc.lineWidth = 1.5; sc.beginPath();
+      sc.moveTo(SX(ev.path[0].x), SY(ev.path[0].y));
+      for (let j = 1; j <= i; j++) sc.lineTo(SX(ev.path[j].x), SY(ev.path[j].y));
+      const hx = ev.path[i].x + (ev.path[i + 1].x - ev.path[i].x) * fr, hy = ev.path[i].y + (ev.path[i + 1].y - ev.path[i].y) * fr;
+      sc.lineTo(SX(hx), SY(hy)); sc.stroke();
+      dot(SX(hx), SY(hy), 3.5, C.positron, 6);
+      text(sc, 'e⁺', SX(hx) + 6, SY(hy) - 8, C.positron, 'left', 'middle', '600 12px system-ui, sans-serif');
+      // only once the positron has stopped does an electron of the tissue come up to it
+      if (tau > T_TRAVEL) {
+        const q = Math.min(1, (tau - T_TRAVEL) / T_MEET);
+        const ex = ev.e0.x + (ev.A.x - ev.e0.x) * q, ey = ev.e0.y + (ev.A.y - ev.e0.y) * q;
+        dot(SX(ex), SY(ey), 3.5, C.electron, 6);
+        text(sc, 'e⁻', SX(ex) + 6, SY(ey) + 9, C.electron, 'left', 'middle', '600 12px system-ui, sans-serif');
+      }
+      return;
+    }
+    if (tau < T_DECAY) return;
+    // annihilation flash
+    const ft = tau - T_DECAY;
+    if (ft < 0.4) {
+      const a = 1 - ft / 0.4;
+      sc.save(); sc.globalAlpha = a;
+      const grd = sc.createRadialGradient(SX(ev.A.x), SY(ev.A.y), 0, SX(ev.A.x), SY(ev.A.y), 18);
+      grd.addColorStop(0, '#fff'); grd.addColorStop(0.4, '#fde68a'); grd.addColorStop(1, 'rgba(253, 230, 138, 0)');
+      sc.fillStyle = grd; sc.beginPath(); sc.arc(SX(ev.A.x), SY(ev.A.y), 18, 0, 2 * Math.PI); sc.fill();
+      sc.restore();
+    }
+    // the two photons, each until it reaches its detector
+    for (let k = 0; k < 2; k++) {
+      const d = Math.min(ev.dist[k], ft / f[k] * ev.dist[k]);
+      const dir = ev.dirs[k];
+      // the path so far, faint
+      sc.strokeStyle = 'rgba(162, 28, 175, .35)'; sc.lineWidth = 1.5; sc.setLineDash([4, 4]);
+      sc.beginPath(); sc.moveTo(SX(ev.A.x), SY(ev.A.y)); sc.lineTo(SX(ev.A.x + dir.x * d), SY(ev.A.y + dir.y * d)); sc.stroke();
+      sc.setLineDash([]);
+      if (ft < f[k]) photon(SX(ev.A.x + dir.x * d), SY(ev.A.y + dir.y * d), dir);
+    }
+    // arrival times at A and B, measured from the annihilation
+    for (let k = 0; k < 2; k++) {
+      if (ft < f[k]) continue;
+      const fc = ev.face[k], r = Math.hypot(fc.x, fc.y), lx = fc.x / r * (R_IN - 1.6), ly = fc.y / r * (R_IN - 1.6);
+      const name = k ? 'B' : 'A';
+      text(sc, `${name}  ${Math.round(ev.tMeas[k] * 1e12)} ps`, SX(lx), SY(ly), C.ink, 'center', 'middle', '600 12px system-ui, sans-serif');
+    }
+    // once both have arrived: the line of response, its midpoint and the annihilation placed cΔt/2 from it
+    if (evDone) {
+      sc.strokeStyle = C.line; sc.lineWidth = 2;
+      sc.beginPath(); sc.moveTo(SX(ev.face[0].x), SY(ev.face[0].y)); sc.lineTo(SX(ev.face[1].x), SY(ev.face[1].y)); sc.stroke();
+      const M = ev.M, E = ev.E;
+      sc.strokeStyle = '#b45309'; sc.lineWidth = 5; sc.lineCap = 'round';
+      sc.beginPath(); sc.moveTo(SX(M.x), SY(M.y)); sc.lineTo(SX(E.x), SY(E.y)); sc.stroke(); sc.lineCap = 'butt';
+      dot(SX(M.x), SY(M.y), 3.5, '#fff'); sc.strokeStyle = '#b45309'; sc.lineWidth = 1.5;
+      sc.beginPath(); sc.arc(SX(M.x), SY(M.y), 3.5, 0, 2 * Math.PI); sc.stroke();
+      sc.strokeStyle = C.ink; sc.lineWidth = 2;
+      sc.beginPath(); sc.arc(SX(E.x), SY(E.y), 6, 0, 2 * Math.PI); sc.stroke();
+      // label beside the bracket, on the side away from the line
+      const nx = -(E.y - M.y), ny = E.x - M.x, nl = Math.hypot(nx, ny) || 1;
+      const lx = (M.x + E.x) / 2 + nx / nl * 1.1, ly = (M.y + E.y) / 2 + ny / nl * 1.1;
+      text(sc, 'cΔt/2', SX(lx), SY(ly), '#92400e', 'center', 'middle', '600 13px system-ui, sans-serif');
+    }
+  }
+  function drawInset() {
+    const b = g.inset;
+    sc.fillStyle = 'rgba(255, 255, 255, .94)'; sc.strokeStyle = '#d1d5db'; sc.lineWidth = 1;
+    sc.beginPath(); sc.roundRect(b.x, b.y, b.w, b.h, 6); sc.fill(); sc.stroke();
+    text(sc, 'annihilation', b.x + 8, b.y + 12, C.muted, 'left', 'middle', '600 11px system-ui, sans-serif');
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2 + 2;
+    if (!ev) return;
+    const tau = clock - evStart, ft = tau - T_DECAY;
+    if (tau < T_TRAVEL) return;
+    if (ft < 0) {
+      // the two particles close in, almost at rest, so their total momentum is about zero
+      const q = Math.min(1, (tau - T_TRAVEL) / T_MEET), off = 30 * (1 - q) + 4;
+      dot(cx - off, cy, 5, C.positron, 6); dot(cx + off, cy, 5, C.electron, 6);
+      text(sc, 'e⁺', cx - off, cy - 14, C.positron, 'center', 'middle', '600 12px system-ui, sans-serif');
+      text(sc, 'e⁻', cx + off, cy - 14, C.electron, 'center', 'middle', '600 12px system-ui, sans-serif');
+      text(sc, 'total p ≈ 0', cx, b.y + b.h - 10, C.muted, 'center', 'middle', '11px system-ui, sans-serif');
+      return;
+    }
+    const grow = Math.min(1, ft / 0.6), L = Math.min(b.w / 2 - 16, b.h / 2 - 26) * grow;
+    if (ft < 0.4) dot(cx, cy, 8 * (1 - ft / 0.4) + 1, '#fbbf24', 12);
+    const u = ev.dirs[0];
+    for (const s of [1, -1]) {
+      const ex = cx + s * u.x * L, ey = cy - s * u.y * L;
+      sc.strokeStyle = C.gamma; sc.lineWidth = 2; sc.beginPath(); sc.moveTo(cx, cy); sc.lineTo(ex, ey); sc.stroke();
+      const ang = Math.atan2(ey - cy, ex - cx);
+      sc.fillStyle = C.gamma; sc.beginPath();
+      sc.moveTo(ex, ey); sc.lineTo(ex - 8 * Math.cos(ang - 0.4), ey - 8 * Math.sin(ang - 0.4)); sc.lineTo(ex - 8 * Math.cos(ang + 0.4), ey - 8 * Math.sin(ang + 0.4));
+      sc.closePath(); sc.fill();
+      if (grow >= 1) text(sc, 'γ', ex + 9 * Math.cos(ang), ey + 9 * Math.sin(ang), C.gamma, 'center', 'middle', '600 12px system-ui, sans-serif');
+    }
+    if (grow >= 1) text(sc, '0.51 MeV each', cx, b.y + b.h - 10, C.muted, 'center', 'middle', '11px system-ui, sans-serif');
+  }
+  function drawScene() {
+    sc.clearRect(0, 0, g.W, g.H);
+    sc.drawImage(head, head.x0, head.y0, head.w, head.h);
+    drawLines();
+    drawRing();
+    if (mode === 'one') {
+      drawEvent();
+      drawInset();
+      const tau = clock - evStart - T_DECAY;
+      const tNs = ev && tau >= 0 ? Math.min(tau, flightTime(ev.dist[1])) / SLOW * 1e9 : 0;
+      if (ev && tau >= 0) {
+        text(sc, `t = ${tNs.toFixed(2)} ns`, g.W - 8, 14, C.ink, 'right', 'middle', '600 12px system-ui, sans-serif');
+        text(sc, 'since the annihilation', g.W - 8, 30, C.muted, 'right', 'middle');
+      }
+      text(sc, 'slowed 10⁹ ×', g.W - 8, 48, C.muted, 'right', 'middle');
+    } else {
+      text(sc, `${FAST_RATE} events a second`, g.W - 8, 14, C.muted, 'right', 'middle');
+    }
+  }
+
+  // ---- Drawing the image ----
+  function drawImage() {
+    if (imgDirty) rebuildImage();
+    ic.clearRect(0, 0, ig.W, ig.H);
+    ic.fillStyle = '#000'; ic.beginPath(); ic.roundRect(0, 0, ig.W, ig.H, 8); ic.fill();
+    const top = 26, bottom = 34, side = Math.min(ig.W - 16, ig.H - top - bottom);
+    const x0 = (ig.W - side) / 2, y0 = top + (ig.H - top - bottom - side) / 2;
+    ic.imageSmoothingEnabled = true;
+    ic.drawImage(imgCanvas, x0, y0, side, side);
+    // the latest event placed, in one-at-a-time mode
+    if (mode === 'one' && latest) {
+      const px = x0 + (latest.E.x + FOV / 2) / FOV * side, py = y0 + (FOV / 2 - latest.E.y) / FOV * side;
+      ic.strokeStyle = 'rgba(255, 255, 255, .9)'; ic.lineWidth = 1.5;
+      ic.beginPath(); ic.arc(px, py, 6, 0, 2 * Math.PI); ic.stroke();
+    }
+    ic.font = '600 12px system-ui, sans-serif'; ic.fillStyle = '#e5e7eb'; ic.textAlign = 'left'; ic.textBaseline = 'middle';
+    ic.fillText('tracer concentration', 10, 14);
+    ic.textAlign = 'right'; ic.fillStyle = '#9ca3af'; ic.font = '12px system-ui, sans-serif';
+    ic.fillText(`${nEvents.toLocaleString('en-GB')} events`, ig.W - 10, 14);
+    // colour key
+    const kw = Math.min(160, ig.W - 90), kx = (ig.W - kw) / 2, ky = ig.H - 18;
+    for (let i = 0; i < kw; i++) { const [r, gg, b] = hot(i / kw); ic.fillStyle = `rgb(${r}, ${gg}, ${b})`; ic.fillRect(kx + i, ky - 5, 1, 10); }
+    ic.fillStyle = '#9ca3af'; ic.textAlign = 'right'; ic.fillText('low', kx - 6, ky);
+    ic.textAlign = 'left'; ic.fillText('high', kx + kw + 6, ky);
+  }
+
+  // ---- Working ----
+  const sci = (v, dp = 2) => {
+    const e = Math.floor(Math.log10(Math.abs(v))), m = v / 10 ** e;
+    return `${m.toFixed(dp)} × 10<sup>${e < 0 ? '−' + -e : e}</sup>`;
+  };
+  const row = (lhs, ...rhs) => `<span>${lhs}</span><span>=</span><span>${rhs.join(' = ')}</span>`;
+  const frac = (p, q) => `<span class="frac"><span>${p}</span><span>${q}</span></span>`;
+  const headRow = s => `<span class="head">${s}</span>`;
+  function updateWorking() {
+    const E = E_GAMMA, p = E / CL, f = E / H, lam = H / p;
+    let h = headRow('Each photon: the positron and electron are almost at rest, so their mass becomes the photons’ energy');
+    h += row('E', 'm<sub>e</sub>c<sup>2</sup>', '9.11 × 10<sup>−31</sup> kg × (3.00 × 10<sup>8</sup> m s<sup>−1</sup>)<sup>2</sup>', `${sci(E)} J`,
+      `${frac(`${sci(E)} J`, '1.60 × 10<sup>−19</sup> C')}`, `${sci(E / QE)} eV ≈ 0.51 MeV`);
+    h += row('f', frac('E', 'h'), frac(`${sci(E)} J`, '6.63 × 10<sup>−34</sup> J s'), `${sci(f)} Hz, &nbsp;λ = ${frac('c', 'f')} = ${sci(lam)} m`);
+    h += headRow('Momentum: about zero before, so the two photons leave in opposite directions, with equal momentum');
+    h += row('p', frac('E', 'c'), frac(`${sci(E)} J`, '3.00 × 10<sup>8</sup> m s<sup>−1</sup>'), `${sci(p)} kg m s<sup>−1</sup> each, so p<sub>1</sub> + p<sub>2</sub> = 0`);
+    if (latest) {
+      const dtPs = Math.round(latest.dtMeas * 1e12);
+      const x = latest.xCm;
+      h += headRow(mode === 'one' ? 'This event: where along the line A–B the annihilation was' : 'A recent event: where along the line A–B the annihilation was');
+      const ps = v => `${v < 0 ? '−' : ''}${Math.abs(v)}`;
+      h += row('Δt', 't<sub>B</sub> − t<sub>A</sub>', `${Math.round(latest.tMeas[1] * 1e12)} ps − ${Math.round(latest.tMeas[0] * 1e12)} ps`, `${ps(dtPs)} ps`);
+      h += row('x', frac('cΔt', '2'), frac(`3.00 × 10<sup>8</sup> m s<sup>−1</sup> × ${dtPs < 0 ? '(' + ps(dtPs) + ')' : dtPs} × 10<sup>−12</sup> s`, '2'),
+        `${Math.abs(x).toFixed(1)} cm from the midpoint, towards ${x >= 0 ? 'A' : 'B'}`);
+    }
+    $('derivation').innerHTML = h;
+  }
+
+  // ---- Loop and controls ----
+  let lastFrame = null;
+  function tick(now) {
+    const dt = lastFrame === null ? 0 : Math.min(0.1, (now - lastFrame) / 1000);
+    lastFrame = now;
+    if (playing) step(dt);
+    drawScene();
+    drawImage();
+    requestAnimationFrame(tick);
+  }
+  function setPlaying(p) { playing = p; $('pause-btn').textContent = playing ? '⏸' : '▶'; }
+  $('pause-btn').addEventListener('click', () => setPlaying(!playing));
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space' && e.target === document.body) { e.preventDefault(); setPlaying(!playing); }
+  });
+  document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => {
+    mode = b.dataset.mode;
+    document.querySelectorAll('[data-mode]').forEach(o => o.setAttribute('aria-pressed', String(o === b)));
+    lines = []; ev = null; evStart = clock; workTimer = 0;
+    updateWorking();
+  }));
+  $('clear-btn').addEventListener('click', () => {
+    counts = new Float32Array(NG * NG); nEvents = 0; imgDirty = true; lines = [];
+  });
+
+  const simulation = $('simulation'), screenToggle = $('screen-toggle');
+  function syncFullscreen() {
+    const expanded = document.fullscreenElement === simulation || document.body.classList.contains('page-fullscreen');
+    simulation.classList.toggle('expanded', expanded);
+    screenToggle.setAttribute('aria-pressed', String(expanded));
+    screenToggle.title = expanded ? 'Exit full screen' : 'Enter full screen';
+    resize();
+  }
+  screenToggle.addEventListener('click', async () => {
+    if (document.fullscreenElement === simulation) {
+      await document.exitFullscreen();
+    } else if (document.body.classList.contains('page-fullscreen')) {
+      document.body.classList.remove('page-fullscreen');
+      syncFullscreen();
+    } else {
+      try {
+        await simulation.requestFullscreen();
+      } catch {
+        // Embedded pages and mobile browsers can restrict native fullscreen.
+        document.body.classList.add('page-fullscreen');
+        syncFullscreen();
+      }
+    }
+  });
+  document.addEventListener('fullscreenchange', syncFullscreen);
+  window.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape' && document.body.classList.contains('page-fullscreen')) screenToggle.click();
+  });
+  window.addEventListener('resize', resize);
+  resize();
+  updateWorking();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
