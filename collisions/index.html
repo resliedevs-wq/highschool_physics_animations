@@ -225,7 +225,8 @@
   let mA = 1, mB = 1, uA = 2, uB = 0, type = 'elastic', Es = 3;
   const T_HIT = 1.2;            // the bumpers touch this long after the start
   const SQUEEZE = 0.32;         // the bumpers squash together by at most this much (m)
-  const T_END = 3.6;
+  const T_MAX = 60;             // the run stops here even if a very slow cart is still on the track
+  let T_END = 3.6;              // set by simulate(): when every moving cart has left the track
   const CART = 1.0, BUMP = 0.25; // cart length and bumper length (m)
   const bump = () => (type === 'elastic' ? BUMP : 0);   // springy bumpers only for the elastic collision
   // Spring released: B carries a spring held compressed (L_C) by a latch; A has a plain front.
@@ -268,7 +269,10 @@
     let xA = -(CART / 2 + offA()) - (o.meets ? uA * T_HIT : 1.2);
     let xB = (CART / 2 + offB()) - (o.meets ? uB * T_HIT : -1.2);
     const pts = [];
-    for (let tt = 0; tt <= T_END + 1e-9; tt += DT) {
+    // a cart has gone once it is well past the edge of the view and heading away (or it has stopped)
+    const EDGE = VIEW + 2, gone = (x, v) => Math.abs(v) < 1e-6 || (Math.abs(x) > EDGE && x * v > 0);
+    const tMin = o.meets ? T_HIT + Tc + 0.5 : 0.5;
+    for (let tt = 0; tt <= T_MAX + 1e-9; tt += DT) {
       let vA = uA, vB = uB, F = 0;
       if (o.meets && tt >= T_HIT) {
         const s = Math.min(1, (tt - T_HIT) / Tc);
@@ -277,8 +281,11 @@
         F = s < 1 ? Fmax * Math.sin(Math.PI * s) : 0;
       }
       pts.push({ t: tt, xA, xB, vA, vB, F });
+      if (tt >= tMin && gone(xA, vA) && gone(xB, vB)) break;
       xA += vA * DT; xB += vB * DT;
     }
+    T_END = pts[pts.length - 1].t;
+    if (t > T_END) t = T_END;
     run = { pts, o, J, Fmax, Tc, meets: o.meets, gap0 };
   }
   const at = tt => run.pts[Math.min(run.pts.length - 1, Math.max(0, Math.round(tt / DT)))];
@@ -430,7 +437,8 @@
       ctx.fillText(fmt(v), M.left - 8, py(v));
     }
     ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-    for (let tt = 0; tt <= T_END + 1e-9; tt += 0.5) ctx.fillText(fmt(tt), px(tt), M.top + h + 6);
+    const tStep = niceStep(T_END / 7);
+    for (let tt = 0; tt <= T_END + 1e-9; tt += tStep) ctx.fillText(fmt(tt), px(tt), M.top + h + 6);
     ctx.fillText('t / s', M.left + w / 2, M.top + h + 20);
     ctx.save(); ctx.translate(14, M.top + h / 2); ctx.rotate(-Math.PI / 2); ctx.textBaseline = 'middle';
     ctx.fillText('p / kg m s⁻¹', 0, 0); ctx.restore();
