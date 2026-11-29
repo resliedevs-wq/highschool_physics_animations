@@ -104,6 +104,12 @@
   body.page-fullscreen main > :not(#simulation) { display: none; }
   body.page-fullscreen #simulation { position: fixed; inset: 0; z-index: 10; }
   #simulation.expanded #scene { height: clamp(360px, 74vh, 900px); }
+  /* the table of tissues is shown inside the simulation only in full screen, below the controls */
+  .sim-data { display: none; }
+  #simulation.expanded .sim-data {
+    display: block; margin-top: clamp(24px, 5vh, 64px);
+    border-top: 2px solid #94a3b8; padding-top: clamp(18px, 3vh, 40px);
+  }
 </style>
 </head>
 <body>
@@ -134,6 +140,9 @@
           <button id="scan-btn">Scan across</button>
           <button id="clear-btn">Clear image</button>
         </div>
+      </div>
+      <div class="sim-panel sim-data">
+        <div class="table-wrap"><table class="materials" id="materials-fs"></table></div>
       </div>
     </div>
     <div class="screen-tools">
@@ -295,7 +304,16 @@
     if (L.narrow) {
       const s = (scene.getBoundingClientRect().width - 50) / XMAX;
       scene.style.height = `${Math.round(78 + 2 * ZMAX * s + 60)}px`;
-    } else scene.style.height = '';
+    } else {
+      scene.style.height = '';
+      // in full screen the drawing is often limited by the width: then the canvas is only as tall as
+      // the drawing, so the controls sit right under it
+      if ($('simulation').classList.contains('expanded')) {
+        const w = scene.getBoundingClientRect().width, aw = Math.max(70, w * 0.09);
+        const need = Math.ceil(78 + ZMAX * (w - aw - 36 - 26 - 26 - 14) / (2 * XMAX) + 30);
+        if (need < scene.getBoundingClientRect().height) scene.style.height = `${need}px`;
+      }
+    }
     const r = scene.getBoundingClientRect();
     L.W = r.width; L.H = r.height;
     scene.width = Math.round(r.width * dpr); scene.height = Math.round(r.height * dpr);
@@ -472,6 +490,7 @@
       html += `<tr><td>${m.name}</td><td>${m.rho}</td><td>${m.c}</td><td>${sci(m.Z)}</td><td>${m.mu ? m.mu.toFixed(2) : '—'}</td></tr>`;
     }
     $('materials').innerHTML = html;
+    $('materials-fs').innerHTML = html;
   }
   const line = (lhs, ...rhs) => `<span class="lhs">${lhs}</span><span>=</span><span>${rhs.join(' = ')}</span>`;
   const frac = (p, q) => `<span class="frac"><span>${p}</span><span>${q}</span></span>`;
