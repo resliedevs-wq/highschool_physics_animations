@@ -151,6 +151,7 @@
         <button data-preset="equal">λ = gap</button>
         <button data-preset="long">λ &gt; gap</button>
         <button data-preset="huge">λ ≫ gap</button>
+        <button id="huygens-btn" class="toggle" aria-pressed="false">Huygens wavelets</button>
         <div class="meter">
           <span class="muted">Energy getting through the gap</span>
           <div class="bar"><div class="fill" id="energy-fill"></div></div>
@@ -339,11 +340,86 @@
     return 'Diffraction increases';
   }
 
+  // ---- Huygens' construction: wavelets from points across the gap and the new wavefronts ----
+  // Each point across the gap sends out circular wavelets; a crest that reached the gap a time t ago
+  // is now a wavelet of radius r = vt round every point. The new wavefront is the line touching all of
+  // them (the envelope): straight across the width of the gap, curving round each edge as a quarter
+  // circle centred on it. The envelope is faded where the wave really is weak (the wavelets cancel there),
+  // compared with the strongest part of the same crest, so it shows how far round the edges the wave goes.
+  let showHuygens = false;
+  const N_SOURCES = 7;
+  function amplitudeAt(px, py) {
+    const { re, im, nx, ny } = field;
+    const i = Math.floor(px / CELL), j = Math.floor(py / CELL);
+    if (i < 0 || j < 0 || i >= nx || j >= ny) return 0;
+    const n = j * nx + i;
+    return Number.isNaN(re[n]) ? 0 : Math.hypot(re[n], im[n]);
+  }
+  function envelopePoints(r) {
+    // from the top of the upper quarter circle, down the straight part, round the lower quarter circle
+    const pts = [], h = gap / 2, steps = Math.max(8, Math.ceil(r * geo.s / 6));
+    for (let i = 0; i <= steps; i++) { const th = Math.PI / 2 * (1 - i / steps); pts.push([r * Math.cos(th), h + r * Math.sin(th)]); }
+    const flat = Math.max(2, Math.ceil(gap * geo.s / 6));
+    for (let i = 1; i < flat; i++) pts.push([r, h - gap * i / flat]);
+    for (let i = 0; i <= steps; i++) { const th = Math.PI / 2 * i / steps; pts.push([r * Math.cos(th), -h - r * Math.sin(th)]); }
+    return pts;
+  }
+  function drawHuygens() {
+    const { ctx, width: W, height: H } = tank;
+    // dim the water a little so the construction stands out
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.28)'; ctx.fillRect(0, 0, W, H);
+    ctx.save();
+    ctx.beginPath(); ctx.rect(SX(BARRIER), 0, W - SX(BARRIER), H); ctx.clip();
+    // crests that have come through the gap: radius = how far the incident crest has gone past x = 0
+    const first = ((t / PERIOD) % 1) * lambda;
+    const rMax = Math.hypot(X1(), Y_HALF() + gap / 2);
+    const ys = Array.from({ length: N_SOURCES }, (_, j) => -gap / 2 + gap * j / (N_SOURCES - 1));
+    // wavelets, fading out as they grow so the picture near the gap stays readable
+    const rFade = Math.max(2.5 * lambda, 0.6 * gap);
+    ctx.lineWidth = 1.2;
+    for (let r = first; r < rFade; r += lambda) {
+      if (r * geo.s < 2) continue;
+      ctx.strokeStyle = `rgba(255, 255, 255, ${0.85 * (1 - r / rFade)})`;
+      ctx.beginPath();
+      for (const y of ys) { ctx.moveTo(SX(0), SY(y + r)); ctx.arc(SX(0), SY(y), r * geo.s, -Math.PI / 2, Math.PI / 2); }
+      ctx.stroke();
+    }
+    // the envelopes, each faded where the wave is weak
+    // (only while the middle of the front is on screen, so the strongest part is there to compare with)
+    ctx.lineWidth = 3; ctx.lineCap = 'butt';
+    for (let r = first; r < Math.min(rMax, X1()); r += lambda) {
+      if (r * geo.s < 2) continue;
+      const pts = envelopePoints(r).map(([x, y]) => [SX(x), SY(y)]);
+      const amps = pts.map(([x, y]) => amplitudeAt(x, y));
+      const top = Math.max(...amps) || 1;
+      // runs of segments with nearly the same strength are drawn as one path, so the line stays smooth
+      let i0 = 0;
+      const alphaAt = i => Math.max(0.06, Math.min(1, amps[i] / top));
+      for (let i = 1; i < pts.length; i++) {
+        const a = alphaAt(i0);
+        if (i < pts.length - 1 && Math.abs(alphaAt(i) - a) < 0.05) continue;
+        ctx.strokeStyle = `rgba(253, 224, 71, ${(a + alphaAt(i)) / 2})`;
+        ctx.beginPath(); ctx.moveTo(pts[i0][0], pts[i0][1]);
+        for (let k = i0 + 1; k <= i; k++) ctx.lineTo(pts[k][0], pts[k][1]);
+        ctx.stroke();
+        i0 = i;
+      }
+    }
+    ctx.restore();
+    // the point sources across the gap
+    for (const y of ys) {
+      ctx.beginPath(); ctx.arc(SX(0), SY(y), 4, 0, 2 * Math.PI);
+      ctx.fillStyle = '#fff'; ctx.fill();
+      ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1.5; ctx.stroke();
+    }
+  }
+
   function drawTank() {
     const { ctx, width: W, height: H } = tank;
     if (dirty || !field) computeField();
     ctx.clearRect(0, 0, W, H);
     drawWater();
+    if (showHuygens) drawHuygens();
 
     // the edges of the gap carried straight on: anything outside them has spread round the edges
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)'; ctx.lineWidth = 1.5; ctx.setLineDash([6, 6]);
@@ -483,6 +559,12 @@
   const PRESETS = { wide: 0.8, equal: 4, long: 8, huge: 100 };
   document.querySelectorAll('[data-preset]').forEach(btn =>
     btn.addEventListener('click', () => setLambda(PRESETS[btn.dataset.preset])));
+
+  const huygensBtn = $('huygens-btn');
+  huygensBtn.addEventListener('click', () => {
+    showHuygens = !showHuygens;
+    huygensBtn.setAttribute('aria-pressed', String(showHuygens));
+  });
 
   const curveBtn = $('curve-btn');
   curveBtn.addEventListener('click', () => {
