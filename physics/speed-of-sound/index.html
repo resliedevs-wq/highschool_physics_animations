@@ -475,14 +475,14 @@
 
   // The spot sweeps across the screen all the time, starting each sweep where Y1 rises through zero.
   // A sweep takes far longer than 10 × time-base, so that it can be followed, and its length grows
-  // more slowly than the time-base: 1.2 s per sweep at 0.05 ms/div up to 3 s at 1 ms/div.
+  // more slowly than the time-base: 0.4 s per sweep at 0.05 ms/div up to 1 s at 1 ms/div.
   // Each column is written with the sound at the microphone as it is on the bench at that moment,
   // so a change (the speaker switched, the microphone moved) shows from the spot onwards;
   // ahead of the spot the last sweep stays, dimmer, until it is written over.
   const NS = 500;                              // samples across the screen
   const y1s = new Float32Array(NS + 1), y2s = new Float32Array(NS + 1);
   let sweep = 0, sweepCol = -1;
-  const sweepSeconds = () => 1.5 * (tb / 0.1) ** 0.3;
+  const sweepSeconds = () => 0.5 * (tb / 0.1) ** 0.3;
   function fill(i0, i1) {
     const lag = lagCycles(), L = loudnessAt(micCm - SPEAKER_CM);
     for (let i = Math.max(0, i0); i <= Math.min(NS, i1); i++) {
