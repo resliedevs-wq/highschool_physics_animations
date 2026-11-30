@@ -547,27 +547,32 @@
     // current up the front of each turn puts N at the left
     const nLeft = gripUp > 0;
     const xN = nLeft ? x0 : x1, xS = nLeft ? x1 : x0, dirN = nLeft ? -1 : 1;
-    // field lines outside, from N round to S
-    ctx.strokeStyle = 'rgba(37,99,235,.75)'; ctx.lineWidth = 1.8;
+    // field lines: each one closed loop, along the inside towards N, out of the N end and round the
+    // outside back to S. The lines nearer the axis go further out.
+    const xm = (x0 + x1) / 2;
+    const loops = [];
     for (const side of [-1, 1]) for (const k of [1, 2]) {
-      const y0 = yc + side * R * 0.55, h = R * (0.9 + 1.0 * k);
-      ctx.beginPath(); ctx.moveTo(xN, y0);
-      ctx.bezierCurveTo(xN + dirN * R * 1.6 * k, y0 + side * h * 1.5, xS - dirN * R * 1.6 * k, y0 + side * h * 1.5, xS, y0);
+      loops.push({ side, k, yi: yc + side * R * (k === 1 ? 0.7 : 0.3), L: R * (0.8 + 0.6 * k), yo: yc + side * R * (1.5 + 1.15 * k) });
+    }
+    ctx.strokeStyle = 'rgba(37,99,235,.75)'; ctx.lineWidth = 1.8;
+    for (const { yi, L, yo } of loops) {
+      ctx.beginPath(); ctx.moveTo(xS, yi); ctx.lineTo(xN, yi);
+      ctx.bezierCurveTo(xN + dirN * L, yi, xN + dirN * L, yo, xm, yo);
+      ctx.bezierCurveTo(xS - dirN * L, yo, xS - dirN * L, yi, xS, yi);
       ctx.stroke();
-      const ym = y0 + side * h * 1.5 * 0.75, xm = (x0 + x1) / 2;
-      arrow(xm + dirN * 8, ym, xm - dirN * 8, ym, C.field, 1.8, 10);
+      arrow(xm + dirN * 8, yo, xm - dirN * 8, yo, C.field, 1.8, 10);
     }
     // back halves of the turns
     ctx.strokeStyle = 'rgba(180, 83, 9, .45)'; ctx.lineWidth = 3; ctx.setLineDash([5, 4]);
     ctx.beginPath();
     for (let i = 0; i < N; i++) { const xa = x0 + i * p + p / 2; ctx.moveTo(xa, yc - R); ctx.lineTo(xa + p / 2, yc + R); }
     ctx.stroke(); ctx.setLineDash([]);
-    // field lines inside, towards N
+    // the inside stretches again, in front of the back halves, with the field towards N
     ctx.strokeStyle = 'rgba(37,99,235,.8)'; ctx.lineWidth = 1.8;
-    for (const dy of [-0.45, 0, 0.45]) {
-      ctx.beginPath(); ctx.moveTo(x0 - 14, yc + dy * R); ctx.lineTo(x1 + 14, yc + dy * R); ctx.stroke();
-      const xm = x0 + (x1 - x0) * (nLeft ? 0.3 : 0.7);
-      arrow(xm - dirN * 8, yc + dy * R, xm + dirN * 8, yc + dy * R, C.field, 1.8, 10);
+    for (const { yi } of loops) {
+      ctx.beginPath(); ctx.moveTo(x0, yi); ctx.lineTo(x1, yi); ctx.stroke();
+      const xa = x0 + (x1 - x0) * (nLeft ? 0.3 : 0.7);
+      arrow(xa - dirN * 8, yi, xa + dirN * 8, yi, C.field, 1.8, 10);
     }
     // front halves, with the current
     ctx.strokeStyle = C.wire; ctx.lineWidth = 4; ctx.lineCap = 'round';
