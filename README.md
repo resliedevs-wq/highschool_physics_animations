@@ -26,7 +26,7 @@ Chapters are numbered in Cambridge International AS & A Level order: 9702 for ph
 - 3.2 [Interference of two sources](physics/interference/index.html): y = A₁·sin(2π/T·t − 2π/λ·r₁) + A₂·sin(2π/T·t − 2π/λ·r₂ − φ₀)
 - 3.3 [Stationary wave: fixed–fixed and fixed–open](physics/standing-wave/index.html): y = A·sin(2π/T·t − 2π/λ·x) + A·sin(2π/T·t − 2π/λ·(2L − x) + π)
 - 3.4 [Stationary wave - resonance](physics/resonance/index.html): two strings side by side, each with its own n; whole-number n builds up a stationary wave, other n stays small
-- 3.5 [Plane polarisation](physics/polarisation/index.html): A = A₀·cos θ, I = I₀·cos² θ; rotate the polariser and plot A and I against θ; an unpolarised source sends 24 pulses 15° apart and averages to I₀/2
+- 3.5 [Plane polarisation](physics/polarisation/index.html): A = A₀·cos θ, I = I₀·cos² θ; rotate the polariser and plot A and I against θ; an unpolarised source sends 24 pulses 15° apart and averages to I₀/2, then keeps sending pulses at random whole-degree angles while speeding up to 2×; starts with the unpolarised source and no polariser in the beam; a Polariser toggle puts it in or takes it out to compare
 - 3.6 [Polariser and analyser](physics/polariser-analyser/index.html): I₁ = I₀·cos² θ₁, I₂ = I₁·cos²(θ₂ − θ₁); two filters that can each be turned, with plane-polarised or unpolarised light
 - 3.7 [Doppler effect](physics/doppler/index.html): f_o = f_s·v/(v ∓ v_s); a siren drives past a listener, with the wavelength ahead and behind and the frequency heard against time
 - 3.8 [Diffraction at a gap](physics/diffraction/index.html): ripple tank with adjustable λ and a fixed 4 cm gap; maximum diffraction at λ = a, "Full diffraction" for λ > a with less energy getting through

@@ -45,6 +45,8 @@
   .views { display: grid; grid-template-columns: 1fr 330px; gap: 14px; }
   canvas { display: block; width: 100%; touch-action: none; }
   #view-3d { height: 425px; }
+  .view-3d-wrap { position: relative; min-width: 0; }
+  #polariser-btn { position: absolute; top: 8px; left: 8px; }
   #view-end { height: 405px; cursor: grab; }
   #plot { height: 165px; max-height: 165px; }
   #bars { height: 155px; max-height: 155px; }
@@ -52,6 +54,7 @@
   .slider label { display: flex; justify-content: space-between; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
   .slider input { width: 100%; accent-color: var(--focus); }
   .controls { display: flex; gap: 10px 22px; align-items: center; flex-wrap: wrap; }
+  #pause-btn { margin-left: auto; }
   button {
     font: inherit;
     height: 2.4em; min-width: 2.4em; padding: 0 10px;
@@ -144,7 +147,10 @@
     <div class="sim-content">
       <div class="sim-panel">
         <div class="views">
-          <canvas id="view-3d"></canvas>
+          <div class="view-3d-wrap">
+            <canvas id="view-3d"></canvas>
+            <button id="polariser-btn" class="toggle" aria-pressed="false">Polariser</button>
+          </div>
           <canvas id="view-end"></canvas>
         </div>
         <div class="slider">
@@ -155,23 +161,22 @@
 
       <div class="sim-panel controls">
         <div class="switch" role="group" aria-label="Source">
-          <button id="src-pol" aria-pressed="true">Plane-polarised source</button>
-          <button id="src-unpol" aria-pressed="false">Unpolarised source</button>
+          <button id="src-unpol" aria-pressed="true">Unpolarised source</button>
+          <button id="src-pol" aria-pressed="false">Plane-polarised source</button>
         </div>
         <button id="pause-btn" title="Play / pause (Space)">⏸</button>
         <button id="view-btn" title="Back to the starting view (or double-click the 3D view)">Reset view</button>
       </div>
 
-      <div class="sim-panel sim-plot" id="pulse-card" hidden>
+      <div class="sim-panel sim-plot" id="pulse-card">
         <div class="legend">
           <span class="title">Intensity let through for each of the 24 pulses</span>
           <span id="pulse-count"></span>
-          <button id="again-btn">Send 24 pulses again</button>
         </div>
         <canvas id="bars"></canvas>
       </div>
 
-      <div class="sim-panel sim-plot" id="plot-card">
+      <div class="sim-panel sim-plot" id="plot-card" hidden>
         <div class="legend">
           <span class="title">Emergent wave against θ</span>
           <span><span class="key amp"></span>A / A<sub>0</sub></span>
@@ -205,7 +210,8 @@
   const LAMBDA = 2, PERIOD = 1.2;
   const K = 2 * Math.PI / LAMBDA, W = 2 * Math.PI / PERIOD;
   const V = LAMBDA / PERIOD;
-  const N_PULSES = 24, PULSE_STEP = 15;   // unpolarised: 24 pulses at 0°, 15°, 30° … 345°
+  const N_PULSES = 24, PULSE_STEP = 15;   // unpolarised: 24 pulses at 0°, 15°, 30° … 345°, then random ones
+  const FAST = 2, RAMP = 0.2;              // once the 24 are through, the run speeds up to 2× at 0.2× per second
   const PULSE_T = PERIOD / 2;              // each pulse is a single hump, half a period long
   const MARGIN = { left: 64, right: 24, top: 12, bottom: 44 };
   const RAD = Math.PI / 180;
@@ -220,10 +226,12 @@
 
   // ---- State ----
   let theta = 60;            // degrees, 0 … 360, measured from the incident vibration (vertical)
-  let source = 'pol';        // 'pol' | 'unpol'
+  let source = 'unpol';      // 'unpol' | 'pol'
   let pulseStart = 0;       // when the first of the 24 pulses left the source
   let running = true, lastFrame = null, t = 0;
+  let speed = 1;             // how fast the animation runs
   let showCurves = false;
+  let polariserIn = false;   // starts with no polariser in the beam
   // degrees visited by the polariser, kept separately for each case
   const visited = { pol: new Uint8Array(361), unpol: new Uint8Array(361) };
   const mode = () => source;
@@ -238,11 +246,17 @@
   // vibration directions are written as (y, w): y up, w across (to the right when looking along the beam)
   const axisDir = () => [Math.cos(theta * RAD), Math.sin(theta * RAD)];
   const phaseAt = x => W * t - K * x;
-  const pulseAngle = k => k * PULSE_STEP;          // degrees
+  // degrees: the 24 counted pulses step round by 15°; after them each pulse takes a random whole degree
+  let extraAngles = [];
+  function pulseAngle(k) {
+    if (k < N_PULSES) return k * PULSE_STEP;
+    while (extraAngles.length <= k - N_PULSES) extraAngles.push(Math.floor(Math.random() * 360));
+    return extraAngles[k - N_PULSES];
+  }
   // the pulse at position x right now, or −1
   function pulseAt(x) {
     const tau = t - pulseStart - x / V;
-    return tau >= 0 && tau < N_PULSES * PULSE_T ? Math.floor(tau / PULSE_T) : -1;
+    return tau >= 0 ? Math.floor(tau / PULSE_T) : -1;
   }
   // time since the pulses started, at the polariser
   const atPolariser = () => t - pulseStart - XP / V;
@@ -252,12 +266,12 @@
   // the pulse at the polariser right now, or −1
   function pulseNow() {
     const tau = atPolariser();
-    return tau >= 0 && tau < N_PULSES * PULSE_T ? Math.floor(tau / PULSE_T) : -1;
+    return tau >= 0 ? Math.floor(tau / PULSE_T) : -1;
   }
   function incident(x) {
     if (source === 'pol') return [A0 * Math.sin(phaseAt(x)), 0];
     const tau = t - pulseStart - x / V;
-    if (tau < 0 || tau >= N_PULSES * PULSE_T) return [0, 0];
+    if (tau < 0) return [0, 0];
     const k = Math.floor(tau / PULSE_T), s = A0 * Math.sin(Math.PI * (tau / PULSE_T - k));
     const phi = pulseAngle(k) * RAD;
     return [s * Math.cos(phi), s * Math.sin(phi)];
@@ -265,6 +279,7 @@
   // only the part of the vibration along the transmission axis gets through
   function emergent(x) {
     const d = incident(x), u = axisDir();
+    if (!polariserIn) return d;
     const along = d[0] * u[0] + d[1] * u[1];
     return [along * u[0], along * u[1]];
   }
@@ -453,12 +468,35 @@
     arrow(ctx, cx, cy, tx, ty, COLORS.ink, { width: 3, head: 8 });
   }
 
+  // screen box of a 3D tag (drawn 8px above its point), with a little room round it
+  function tagBox(ctx, text, sx, sy) {
+    ctx.font = '600 14px system-ui, sans-serif';
+    const w = ctx.measureText(text).width / 2 + 4;
+    return { x0: sx - w, x1: sx + w, y0: sy - 19, y1: sy + 3 };
+  }
+  const boxesMeet = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+  function insidePolygon([x, y], pts) {
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [xi, yi] = pts[i], [xj, yj] = pts[j];
+      if ((yi > y) !== (yj > y) && x < xi + (y - yi) * (xj - xi) / (yj - yi)) inside = !inside;
+    }
+    return inside;
+  }
+  // does a box touch a closed outline: a corner or edge point inside it, or an outline point inside the box?
+  function boxOnPolygon(b, pts) {
+    const xm = (b.x0 + b.x1) / 2, ym = (b.y0 + b.y1) / 2;
+    const samples = [[b.x0, b.y0], [xm, b.y0], [b.x1, b.y0], [b.x0, ym], [b.x1, ym], [b.x0, b.y1], [xm, b.y1], [b.x1, b.y1]];
+    return samples.some(s => insidePolygon(s, pts)) ||
+      pts.some(([x, y]) => x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1);
+  }
+
   function draw3D() {
     const { ctx } = v3;
     ctx.clearRect(0, 0, v3.width, v3.height);
     setupCamera();
     drawFloor(ctx);
-    polyline(ctx, [P(XP, FLOOR, -R), P(XP, FLOOR, R)], 'rgba(31, 35, 40, 0.18)', 5);
+    if (polariserIn) polyline(ctx, [P(XP, FLOOR, -R), P(XP, FLOOR, R)], 'rgba(31, 35, 40, 0.18)', 5);
     if (source === 'unpol') polyline(ctx, [P(0, FLOOR, -DIAL_R), P(0, FLOOR, DIAL_R)], 'rgba(31, 35, 40, 0.18)', 4);
     waveShadow(ctx, 0, XP, incident);
     waveShadow(ctx, XP, XL, emergent);
@@ -466,22 +504,32 @@
 
     // far things first; the polariser's plane splits the scene into the two sides of it
     const inc = [], em = [];
+    // with no polariser the wave carries on unchanged, so it is all one wave
     waveStrips(inc, 0, XP, incident, SHADES.incident);
-    waveStrips(em, XP, XL, emergent, SHADES.emergent);
+    waveStrips(polariserIn ? em : inc, XP, XL, emergent, polariserIn ? SHADES.emergent : SHADES.incident);
     if (source === 'unpol') inc.push({ z: view.E[0] > 0 ? Infinity : -Infinity, draw: drawDial });
     const paint = list => list.sort((a, b) => b.z - a.z).forEach(it => it.draw(ctx));
-    if (view.E[0] > XP) { paint(inc); drawPolariser(ctx); paint(em); }
+    if (!polariserIn) paint(inc);
+    else if (view.E[0] > XP) { paint(inc); drawPolariser(ctx); paint(em); }
     else { paint(em); drawPolariser(ctx); paint(inc); }
-    drawHandle(ctx);
+    if (polariserIn) drawHandle(ctx);
 
     const tag = (text, x, y, col) => { const [sx, sy] = P(x, y, 0); label(ctx, text, sx, sy - 8, col, { weight: 600 }); };
-    tag('incident', source === 'pol' ? XP / 2 : XP * 0.6, R, COLORS.ink);
-    tag('polariser', XP, R + 0.15, COLORS.muted);
-    tag('emergent', (XP + XL) / 2, R, COLORS.em);
+    if (polariserIn) {
+      tag('polariser', XP, R + 0.15, COLORS.muted);
+      // "incident" and "emergent" give way when, seen nearly along the beam, they would sit on the polariser
+      const rim = ring(XP, R), pol = tagBox(ctx, 'polariser', ...P(XP, R + 0.15, 0));
+      const clear = box => !boxesMeet(box, pol) && !boxOnPolygon(box, rim);
+      for (const [text, x, col] of [['incident', source === 'pol' ? XP / 2 : XP * 0.6, COLORS.ink], ['emergent', (XP + XL) / 2, COLORS.em]]) {
+        if (clear(tagBox(ctx, text, ...P(x, R, 0)))) tag(text, x, R, col);
+      }
+    } else {
+      tag(source === 'pol' ? 'plane-polarised' : 'unpolarised', (XP + XL) / 2, R, COLORS.ink);
+    }
     if (source === 'unpol') {
       const k = pulseAt(0);
       const [sx, sy] = P(0, -DIAL_R, 0);
-      label(ctx, k < 0 ? 'source: done' : `pulse ${k + 1}: ${pulseAngle(k)}°`, sx, sy + 14, k < 0 ? COLORS.muted : COLORS.ink, { weight: 600 });
+      if (k >= 0) label(ctx, `pulse ${k + 1}: ${pulseAngle(k)}°`, sx, sy + 14, COLORS.ink, { weight: 600 });
     }
   }
 
@@ -499,6 +547,7 @@
     label(ctx, 'View along the beam', 8, 12, COLORS.muted, { align: 'left', weight: 600 });
 
     const u = axisDir(), p = [-u[1], u[0]];
+    if (!polariserIn) { drawEndBare(ctx, cx, cy, SV); return; }
     // disk and slit
     ctx.fillStyle = 'rgba(107, 114, 128, 0.15)';
     ctx.beginPath(); ctx.arc(cx, cy, rad, 0, 2 * Math.PI); ctx.fill();
@@ -517,14 +566,9 @@
     // the incident vibration direction for this instant
     let dir = [1, 0];
     if (source === 'unpol') {
-      // every pulse that has reached the polariser leaves a faint spoke in its direction
-      const now = pulseNow(), reached = now >= 0 ? now : pulsesPassed();
-      for (let j = 0; j < reached; j++) {
-        const phi = pulseAngle(j) * RAD;
-        polyline(ctx, [[cx, cy], SV(A0 * Math.cos(phi), A0 * Math.sin(phi))], 'rgba(31, 35, 40, 0.3)', 1.5);
-      }
+      const now = drawSpokes(ctx, cx, cy, SV);
       if (now < 0) {
-        label(ctx, pulsesDone() ? 'all 24 pulses have passed' : 'pulses on their way…', 8, 32, COLORS.muted, { align: 'left' });
+        label(ctx, 'pulses on their way…', 8, 32, COLORS.muted, { align: 'left' });
         return;
       }
       const phi = pulseAngle(now) * RAD;
@@ -576,6 +620,44 @@
     }
   }
 
+  // every pulse that has reached the polariser leaves a faint spoke in its direction (one per whole degree);
+  // returns the pulse at the polariser now, or −1
+  const spokeSeen = new Uint8Array(360);
+  let spokesUpTo = 0;
+  function drawSpokes(ctx, cx, cy, SV) {
+    const now = pulseNow();
+    for (; spokesUpTo < now; spokesUpTo++) spokeSeen[pulseAngle(spokesUpTo)] = 1;
+    for (let d = 0; d < 360; d++) {
+      if (!spokeSeen[d]) continue;
+      polyline(ctx, [[cx, cy], SV(A0 * Math.cos(d * RAD), A0 * Math.sin(d * RAD))], 'rgba(31, 35, 40, 0.3)', 1.5);
+    }
+    return now;
+  }
+  function restartPulses() {
+    pulseStart = t; extraAngles = []; spokeSeen.fill(0); spokesUpTo = 0; speed = 1;
+  }
+
+  // no polariser: only the incident vibration, which goes on unchanged
+  function drawEndBare(ctx, cx, cy, SV) {
+    let dir = [1, 0];
+    if (source === 'unpol') {
+      const now = drawSpokes(ctx, cx, cy, SV);
+      if (now < 0) {
+        label(ctx, 'pulses on their way…', 8, 32, COLORS.muted, { align: 'left' });
+        return;
+      }
+      const phi = pulseAngle(now) * RAD;
+      dir = [Math.cos(phi), Math.sin(phi)];
+    }
+    const tip = SV(A0 * dir[0], A0 * dir[1]);
+    arrow(ctx, cx, cy, tip[0], tip[1], COLORS.ink, { width: 3.5 });
+    const dx = tip[0] - cx, dy = tip[1] - cy, len = Math.hypot(dx, dy) || 1;
+    label(ctx, 'A₀', tip[0] + dx / len * 14, tip[1] + dy / len * 14, COLORS.ink, { weight: 600 });
+    const [x, y] = SV(...incident(XP));
+    ctx.beginPath(); ctx.arc(x, y, 5, 0, 2 * Math.PI);
+    ctx.fillStyle = COLORS.ink; ctx.fill();
+  }
+
   // ---- Graph of A/A₀ and I/I₀ against θ ----
   const G = {
     w: () => plot.width - MARGIN.left - MARGIN.right,
@@ -610,6 +692,14 @@
     ctx.fillText('fraction of incident', 0, 0);
     ctx.restore();
 
+    if (!polariserIn) {
+      // nothing to turn: the whole wave gets through at every θ
+      ctx.lineWidth = 5; ctx.strokeStyle = COLORS.em;
+      ctx.beginPath(); ctx.moveTo(G.px(0), G.py(1)); ctx.lineTo(G.px(360), G.py(1)); ctx.stroke();
+      ctx.lineWidth = 2.5; ctx.strokeStyle = COLORS.int;
+      ctx.beginPath(); ctx.moveTo(G.px(0), G.py(1)); ctx.lineTo(G.px(360), G.py(1)); ctx.stroke();
+      return;
+    }
     const m = mode();
     const curve = (key, col, width, dash, onlyVisited) => {
       ctx.strokeStyle = col; ctx.lineWidth = width; ctx.setLineDash(dash);
@@ -683,7 +773,7 @@
     for (let k = 0; k < N_PULSES; k++) {
       const x = cxOf(k) - slot * 0.32, bw = slot * 0.64;
       if (k < passed || k === now) {
-        const v = Math.cos((pulseAngle(k) - theta) * RAD) ** 2;
+        const v = polariserIn ? Math.cos((pulseAngle(k) - theta) * RAD) ** 2 : 1;
         ctx.fillStyle = COLORS.int;
         ctx.globalAlpha = k === now ? 0.35 : 1;
         ctx.fillRect(x, py(v), bw, py(0) - py(v));
@@ -693,13 +783,14 @@
         ctx.beginPath(); ctx.moveTo(x, py(0)); ctx.lineTo(x + bw, py(0)); ctx.stroke();
       }
     }
+    const avg = polariserIn ? 0.5 : 1;
     if (passed === N_PULSES) {
       ctx.strokeStyle = COLORS.ink; ctx.lineWidth = 2; ctx.setLineDash([7, 5]);
-      ctx.beginPath(); ctx.moveTo(MARGIN.left, py(0.5)); ctx.lineTo(MARGIN.left + w, py(0.5)); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(MARGIN.left, py(avg)); ctx.lineTo(MARGIN.left + w, py(avg)); ctx.stroke();
       ctx.setLineDash([]);
     }
     $('pulse-count').innerHTML = passed === N_PULSES
-      ? '24 / 24 passed · <b style="color: var(--ink)">average = 0.50</b> <span class="key" style="border-top: 2px dashed var(--ink)"></span>'
+      ? `24 / 24 passed · <b style="color: var(--ink)">average = ${avg.toFixed(2)}</b> <span class="key" style="border-top: 2px dashed var(--ink)"></span>`
       : `${passed} / 24 passed`;
   }
 
@@ -709,6 +800,19 @@
   const note = text => `<span class="note">${text}</span>`;
   const gap = '<span class="gap"></span>';
   function updateDerivation() {
+    $('theta-value').textContent = polariserIn ? `${theta}°` : '';
+    if (!polariserIn) {
+      let rows;
+      if (source === 'unpol') {
+        rows = pulsesDone()
+          ? line('average I / I<sub>0</sub>', `<span class="I">1.00</span>`)
+          : note(`${pulsesPassed()} of 24 pulses have passed.`);
+      } else {
+        rows = line('A / A<sub>0</sub>', `<span class="A">1.00</span>`) + line('I / I<sub>0</sub>', `<span class="I">1.00</span>`);
+      }
+      $('derivation').innerHTML = rows;
+      return;
+    }
     const r = ratios(theta);
     const th = `${theta}°`;
     let rows = line('θ', `<span class="F">${th}</span>`) + gap;
@@ -737,11 +841,11 @@
       rows += line('I / I<sub>0</sub>', '(A / A<sub>0</sub>)<sup>2</sup>', 'cos<sup>2</sup> θ', `${f2(Math.abs(c))}<sup>2</sup>`, `<span class="I">${f2(r.i)}</span>`);
     }
     $('derivation').innerHTML = rows;
-    $('theta-value').textContent = `${theta}°`;
   }
 
   // ---- Turning the polariser ----
   function mark(d) {
+    if (!polariserIn) return;
     if (source === 'unpol' && !pulsesDone()) return;
     const v = visited[mode()];
     v[d] = 1;
@@ -794,7 +898,7 @@
   }
   let orbit = null;          // camera drag in progress: where it started
   const localXY = e => { const r = v3.canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  const onPolariser = (X, Y) => Math.hypot(...unproject(X, Y)) < R * 1.2;
+  const onPolariser = (X, Y) => polariserIn && Math.hypot(...unproject(X, Y)) < R * 1.2;
   v3.canvas.addEventListener('pointerdown', e => {
     const [X, Y] = localXY(e);
     v3.canvas.setPointerCapture(e.pointerId);
@@ -821,11 +925,11 @@
   makeDraggable(ve, (X, Y) => {
     const { cx, cy, e } = endGeom();
     return [(cy - Y) / e, (X - cx) / e];
-  }, (y, w) => Math.hypot(y, w) < R * 1.25);
+  }, (y, w) => polariserIn && Math.hypot(y, w) < R * 1.25);
 
   window.addEventListener('keydown', e => {
     if (e.target === $('screen-toggle') && e.code === 'Space') return;
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && polariserIn) {
       e.preventDefault();
       const step = e.shiftKey ? 1 : 5;
       setTheta(theta + (e.key === 'ArrowRight' ? step : -step), true);
@@ -843,11 +947,20 @@
     press(['src-pol', 'src-unpol'], s === 'pol' ? 'src-pol' : 'src-unpol');
     $('pulse-card').hidden = s !== 'unpol';
     $('plot-card').hidden = s === 'unpol';
-    if (s === 'unpol') pulseStart = t;
+    if (s === 'unpol') restartPulses();
+    else speed = 1;
     resizeAll();
     mark(theta);
   }
-  $('again-btn').addEventListener('click', () => { pulseStart = t; });
+  const polariserBtn = $('polariser-btn');
+  function setPolariser(on) {
+    polariserIn = on;
+    polariserBtn.setAttribute('aria-pressed', String(on));
+    slider.disabled = !on;
+    $('curve-btn').disabled = $('clear-btn').disabled = !on;
+    mark(theta);
+  }
+  polariserBtn.addEventListener('click', () => setPolariser(!polariserIn));
   $('src-pol').addEventListener('click', () => setSource('pol'));
   $('src-unpol').addEventListener('click', () => setSource('unpol'));
 
@@ -868,7 +981,11 @@
 
   // ---- Animation loop ----
   function frame(now) {
-    if (lastFrame !== null && running) t += Math.min((now - lastFrame) / 1000, 0.1);
+    if (lastFrame !== null && running) {
+      const dt = Math.min((now - lastFrame) / 1000, 0.1);
+      if (source === 'unpol' && pulsesDone()) speed = Math.min(FAST, speed + RAMP * dt);
+      t += dt * speed;
+    }
     lastFrame = now;
     draw3D();
     drawEnd();
@@ -909,7 +1026,8 @@
   });
   window.addEventListener('resize', resizeAll);
   resizeAll();
-  mark(theta);
+  setPolariser(false);
+  setSource('unpol');
   requestAnimationFrame(frame);
 })();
 </script>
